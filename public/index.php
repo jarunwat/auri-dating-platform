@@ -2,9 +2,11 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/config/helpers.php';
-auri_start_session();
+auri_start_session(AURI_USER_SESSION_NAME);
+auri_send_security_headers();
 
 $isSessionActive = !empty($_SESSION['user_id']);
+$csrfToken = auri_csrf_token(AURI_USER_SESSION_NAME);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -86,7 +88,7 @@ $isSessionActive = !empty($_SESSION['user_id']);
                 <p>Resend code in 58s</p>
                 <p style="margin-top:8px; cursor:pointer;" onclick="nextStep('login')">Change phone number</p>
             </div>
-            <div class="demo-mode-alert"><strong>Demo mode:</strong> Use any 6-digit code to log in</div>
+            <div class="demo-mode-alert" id="login-demo-otp-alert"><strong>Demo mode:</strong> Requesting verification code...</div>
         </div>
     </div>
 
@@ -128,7 +130,7 @@ $isSessionActive = !empty($_SESSION['user_id']);
                 <p>Resend code in 58s</p>
                 <p style="margin-top:8px; cursor:pointer;" onclick="nextStep(1)">Change phone number</p>
             </div>
-            <div class="demo-mode-alert"><strong>Demo mode:</strong> Use any 6-digit code to continue</div>
+            <div class="demo-mode-alert" id="signup-demo-otp-alert"><strong>Demo mode:</strong> Requesting verification code...</div>
             <div class="bottom-action"><p class="login-link">Already have an account? <span onclick="nextStep('login')">Log In</span></p></div>
         </div>
     </div>
@@ -1047,6 +1049,7 @@ $isSessionActive = !empty($_SESSION['user_id']);
 
 <script>
     window.AURI_SESSION_ACTIVE = <?= $isSessionActive ? 'true' : 'false' ?>;
+    window.AURI_CSRF_TOKEN = <?= json_encode($csrfToken, JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="assets/js/app.js"></script>
 </body>

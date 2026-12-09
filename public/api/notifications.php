@@ -1,7 +1,8 @@
 <?php
 /**
  * GET /api/notifications.php
- * Polls counts of pending incoming likes and received chat messages for nav badges.
+ * Polls counts of pending incoming likes and received chat messages for nav badges,
+ * excluding banned and blocked users for both counters.
  */
 
 declare(strict_types=1);
@@ -27,12 +28,16 @@ try {
     $totalLikes = (int) $stmtLikes->fetchColumn();
 
     $stmtChats = $conn->prepare('
-        SELECT COUNT(*)
-        FROM messages
-        WHERE sender_id != ?
-          AND match_id IN (SELECT id FROM matches WHERE user1_id = ? OR user2_id = ?)
+        SELECT COUNT(m.id)
+        FROM messages m
+        JOIN users u ON m.sender_id = u.id
+        WHERE m.sender_id != ?
+          AND u.is_banned = 0
+          AND m.sender_id NOT IN (SELECT blocked_user_id FROM user_blocks WHERE user_id = ?)
+          AND m.sender_id NOT IN (SELECT user_id FROM user_blocks WHERE blocked_user_id = ?)
+          AND m.match_id IN (SELECT id FROM matches WHERE user1_id = ? OR user2_id = ?)
     ');
-    $stmtChats->execute([$myId, $myId, $myId]);
+    $stmtChats->execute([$myId, $myId, $myId, $myId, $myId]);
     $totalChats = (int) $stmtChats->fetchColumn();
 
     auri_json_response([

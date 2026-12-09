@@ -1,7 +1,8 @@
 <?php
 /**
  * GET /api/profile.php
- * Fetches the authenticated user's profile, or a target partner's public profile via ?user_id=<id>.
+ * Fetches the authenticated user's profile, or a non-blocked partner's public profile via ?user_id=<id>.
+ * Raw `dob` is withheld on partner lookups (only computed `age` is returned).
  */
 
 declare(strict_types=1);
@@ -20,19 +21,24 @@ if ($requestedId <= 0) {
 }
 
 try {
-    if ($isSelf) {
+    if (!$isSelf) {
+        $blockStatus = auri_get_block_status($conn, $myId, $requestedId);
+        if ($blockStatus['is_blocked']) {
+            auri_json_response(['status' => 'error', 'message' => 'Profile unavailable'], 403);
+        }
+
+        $stmt = $conn->prepare('
+            SELECT display_name, bio, dob, job_title, education, gender, looking_for
+            FROM users
+            WHERE id = ? AND is_banned = 0
+            LIMIT 1
+        ');
+    } else {
         $stmt = $conn->prepare('
             SELECT display_name, bio, dob, job_title, education, gender,
                    pref_show_me, pref_age_max, pref_distance, looking_for, is_premium
             FROM users
             WHERE id = ?
-            LIMIT 1
-        ');
-    } else {
-        $stmt = $conn->prepare('
-            SELECT display_name, bio, dob, job_title, education, gender, looking_for
-            FROM users
-            WHERE id = ? AND is_banned = 0
             LIMIT 1
         ');
     }
@@ -53,16 +59,18 @@ try {
     $photos = $stmtPhoto->fetchAll(PDO::FETCH_COLUMN);
 
     $user['age'] = auri_calculate_age($user['dob'] ?? null, 0);
+    if (!$isSelf) {
+        unset($user['dob']);
+    }
+
     $user['interests'] = $interests;
     $user['photos'] = $photos;
 
-    $response = [
+    auri_json_response([
         'status'     => 'success',
         'data'       => $user,
         'is_premium' => $isSelf ? (int) ($user['is_premium'] ?? 0) : 0,
-    ];
-
-    auri_json_response($response);
+    ]);
 } catch (Exception $e) {
     error_log('[AURI Profile Error] ' . $e->getMessage());
     auri_json_response(['status' => 'error', 'message' => 'Unable to load profile.'], 500);

@@ -9,10 +9,8 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/config/db.php';
 require_once dirname(__DIR__) . '/config/helpers.php';
 
-auri_start_session();
-
-header('X-Frame-Options: DENY');
-header('X-Content-Type-Options: nosniff');
+auri_start_session(AURI_ADMIN_SESSION_NAME);
+auri_send_security_headers();
 
 $adminUser = (string) auri_env('ADMIN_USERNAME', 'admin');
 $adminPassHash = (string) auri_env('ADMIN_PASSWORD_HASH', '');
@@ -46,7 +44,7 @@ $loginError = '';
 // Handle POST actions (Login, Logout, Ban, Unban)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $submittedToken = isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : null;
-    if (!auri_verify_csrf_token($submittedToken)) {
+    if (!auri_verify_csrf_token($submittedToken, AURI_ADMIN_SESSION_NAME)) {
         $_SESSION['admin_flash'] = [
             'type'    => 'error',
             'message' => 'Invalid security token. Please retry your request.',
@@ -58,12 +56,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string) ($_POST['action'] ?? '');
 
     if ($action === 'admin_login') {
+        $now = time();
+        $failedAttempts = array_values(array_filter(
+            (array) ($_SESSION['admin_login_failures'] ?? []),
+            static function ($ts) use ($now): bool {
+                return is_int($ts) && ($now - $ts) < 900;
+            }
+        ));
+        $_SESSION['admin_login_failures'] = $failedAttempts;
+
         $inputUser = trim((string) ($_POST['username'] ?? ''));
         $inputPass = (string) ($_POST['password'] ?? '');
 
-        if (!$isConfigured) {
+        if (count($failedAttempts) >= 5) {
+            $loginError = 'Too many failed sign-in attempts. Please wait 15 minutes before trying again.';
+        } elseif (!$isConfigured) {
             $loginError = 'Admin credentials are not configured in .env. Set ADMIN_PASSWORD_HASH (or ADMIN_DEMO_PASSWORD in local mode).';
         } elseif (auri_verify_admin_credentials($inputUser, $inputPass, $adminUser, $adminPassHash, $adminDemoPass, $appEnv)) {
+            unset($_SESSION['admin_login_failures']);
             session_regenerate_id(true);
             $_SESSION['is_admin'] = true;
             $_SESSION['admin_username'] = $adminUser;
@@ -74,10 +84,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Location: admin.php');
             exit;
         } else {
+            $failedAttempts[] = $now;
+            $_SESSION['admin_login_failures'] = $failedAttempts;
             $loginError = 'Invalid admin username or password.';
         }
     } elseif ($action === 'admin_logout') {
-        unset($_SESSION['is_admin'], $_SESSION['admin_username']);
+        $_SESSION = [];
         session_regenerate_id(true);
         header('Location: admin.php');
         exit;
@@ -133,7 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $isAuthenticated = !empty($_SESSION['is_admin']);
-$csrf = auri_csrf_token();
+$csrf = auri_csrf_token(AURI_ADMIN_SESSION_NAME);
 $flash = $_SESSION['admin_flash'] ?? null;
 unset($_SESSION['admin_flash']);
 

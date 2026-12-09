@@ -10,6 +10,7 @@ require_once dirname(__DIR__, 2) . '/config/db.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
 auri_require_method('POST');
+auri_require_csrf();
 $myId = auri_require_auth($conn);
 
 $data = auri_get_json_body();

@@ -33,7 +33,7 @@ flowchart LR
 ```
 
 ### Implemented Functional Modules
-1. **Phone Onboarding & 7-Step Profile Setup:** Demo 6-digit OTP verification, optional ID card photo step, DOB/gender selection, multi-photo gallery (`2–6` photos), bio/job/education, interest pills (`3–5` tags), discovery preferences, and relationship intent.
+1. **Phone Onboarding & 7-Step Profile Setup:** Server-issued local Demo OTP verification (`api/request_otp.php`), optional ID card preview step, DOB/gender selection, multi-photo gallery (`2–6` photos), bio/job/education, interest pills (`3–5` tags), discovery preferences, and relationship intent.
 2. **Geospatial Discovery & Weighted Match Scoring (`public/api/discover.php`):**
    - Excludes banned accounts, mutual blocks, and previously swiped profiles.
    - Filters by normalized gender preference (`Men`/`Women`/`Everyone`), max age, and Haversine radius (`km`).
@@ -48,11 +48,15 @@ flowchart LR
    | Popularity Signal (incoming likes) | `+2` per received like | Light collaborative quality signal |
    | Geospatial Distance (Haversine `km`) | `-1.0 × distance_km` | Penalizes distant candidates smoothly |
 
-3. **Swipe, Mutual Matching & Likes Flow:** Drag-and-button swipe (`like` / `nope`), atomic mutual match creation (`matches`), 24-hour first-message countdown modal, blurred "Who Liked You" grid for free users, and unlocked swipe/quick-match list + undo swipe for Premium users.
+3. **Swipe, Mutual Matching & Likes Flow:** Drag-and-button swipe (`like` / `nope`), atomic mutual match creation (`matches`), 24-hour first-message countdown modal, server-redacted blurred *"Who Liked You"* grid (`#likes-locked-view`) for free users, unlocked swipe/quick-match list for Premium users, and a **client-side UI rewind prototype** for Undo Swipe (rewinds the in-memory card stack without reverting persisted `user_likes` rows; full backend undo was left out of scope for the course timeline).
 4. **Polling Chat & Media Sharing:** Match list split into *New Matches* and *Active Chats*, real-time search filter, unread indicators, partner online recency (`Active now`, `Xm ago`), text & image messaging, and slide-up partner profile viewer.
 5. **Trust & Safety Controls & Admin Dashboard (`public/admin.php`):**
    - Users can **Report** (categorized reason + optional details) or **Block/Unblock** from Discover, Likes, Chat, and Settings.
-   - Administrators authenticate via `.env`-backed credentials to review pending reports and **Ban/Unban** accounts. Suspended users are immediately rejected across all API endpoints.
+   - Administrators authenticate via an isolated admin session (`AURI_ADMIN_SESSION`) backed by `.env` credentials with rate limiting to review pending reports and **Ban/Unban** accounts. Suspended users are immediately rejected across all API endpoints.
+
+### As-Is vs. To-Be Systems Analysis Context
+- **As-Is Pain Points:** Existing native dating apps require app-store installation, expose users to unmoderated spam/scam profiles, and bury safety escalation flows.
+- **To-Be Design:** Browser-first mobile web access (zero install friction), structured 7-step onboarding with phone OTP & optional ID verification flow, transparent SQL compatibility ranking, and a dedicated Trust & Safety Admin moderation queue.
 
 ---
 
@@ -92,14 +96,16 @@ The team evaluated the interactive prototype with **15 test users** across **5 s
 ## Security Hardening & Prototype Limitations
 
 Before publishing this repository, the codebase was refactored from a classroom prototype monolith into a clean web-root architecture with baseline security controls:
-- **Zero Hardcoded Secrets:** Database and Admin credentials are loaded via `config/env.php` from `.env` (`.env` is gitignored; see `.env.example`).
-- **Prepared Statements & Authorization:** All SQL queries use PDO prepared statements (`ATTR_EMULATE_PREPARES => false`), chat endpoints verify match-room membership (`auri_require_match_participant`) to prevent IDOR, and `admin.php` enforces session authentication + CSRF tokens + PRG redirects.
+- **Zero Hardcoded Secrets & Isolated Sessions:** Database and Admin credentials are loaded via `config/env.php` from `.env` (`.env` is gitignored; see `.env.example`). User and Admin sessions use separate cookie names (`AURI_USER_SESSION` vs. `AURI_ADMIN_SESSION`) with `HttpOnly` and `SameSite=Lax`.
+- **Server-Side OTP Challenge, CSRF & Rate Limiting:** Local Demo OTP codes are generated and hashed server-side (`api/request_otp.php`, 5-minute TTL, max 5 attempts, rate-limited) and **fail closed (`503`) when `APP_ENV !== 'local'`**. All state-changing `POST` API endpoints require `X-CSRF-Token`, `admin.php` enforces CSRF + login rate limiting (5 failures / 15 min), and both `index.php` and `admin.php` emit `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy`.
+- **Prepared Statements, Privacy & Authorization:** All SQL queries use PDO prepared statements (`ATTR_EMULATE_PREPARES => false`), chat endpoints verify match-room membership (`auri_require_match_participant`), partner profile lookups withhold raw `dob` and check `user_blocks`, `api/likes.php` redacts admirer PII for free users server-side, and `api/notifications.php` filters banned/blocked users across both likes and chat counters.
 - **Upload & XSS Protection:** Chat image uploads enforce a 5 MB limit, magic-byte MIME (`finfo`) + `getimagesize()` checks, strict extension allowlists, random filenames, and `.htaccess` script execution denial. Frontend rendering sanitizes dynamic fields with `escapeHtml()` and `safeImageUrl()`.
 
 **Intentional Academic Prototype Limitations (Out of Scope for Course Prototype):**
-1. **Demo OTP & Simulated Billing:** Phone OTP accepts any 6-digit code in demo mode (no SMS gateway), and Premium upgrade (`฿399/month`) toggles `is_premium = 1` without a payment webhook.
-2. **Media Storage & Messaging Transport:** Profile photos are stored as base64 data URIs in `user_photos.photo_url` (`LONGTEXT`), and chat uses 3-second HTTP polling rather than WebSockets + object storage (S3/GCS).
-3. **Production Compliance:** Real-world deployment in Thailand requires explicit PDPA consent logging before collecting phone numbers, location coordinates, and identity verification photos.
+1. **Local Demo OTP & Simulated Billing:** Without a live SMS gateway or payment processor, `api/request_otp.php` returns `demo_otp` in the response strictly when `APP_ENV=local`, and `api/upgrade_premium.php` toggles `is_premium = 1` without a payment webhook.
+2. **Simulated UI-Only Controls:** The optional ID card upload preview (`step-1-7`), 24-hour match countdown timer, *Show me on Discover* / *Notification* toggles, *Activate Spotlight* button, *Deactivate/Delete Account* buttons, and client-side *Undo Swipe* rewind are interactive UI prototypes without backend persistence.
+3. **Media Storage & Messaging Transport:** Profile photos are stored as base64 data URIs in `user_photos.photo_url` (`LONGTEXT`), and chat uses 3-second HTTP polling rather than WebSockets + object storage (S3/GCS).
+4. **Production Compliance:** Real-world deployment in Thailand requires explicit PDPA consent logging before collecting phone numbers, location coordinates, and identity verification photos.
 
 ---
 
@@ -108,12 +114,13 @@ Before publishing this repository, the codebase was refactored from a classroom 
 ```text
 auri-dating-platform/
 ├── README.md
+├── LICENSE
 ├── .env.example
 ├── .gitignore
 ├── config/
 │   ├── env.php                  # Zero-dependency .env loader
 │   ├── db.php                   # PDO MySQL connection bootstrap
-│   └── helpers.php              # Session, auth, IDOR, CSRF & validation helpers
+│   └── helpers.php              # Session, auth, OTP, IDOR, CSRF & validation helpers
 ├── sql/
 │   ├── schema.sql               # 8-table MySQL DDL (FKs, unique keys & indexes)
 │   └── seed_demo.sql            # Synthetic demo accounts (no PII)
@@ -125,15 +132,15 @@ auri-dating-platform/
     ├── assets/
     │   ├── css/styles.css       # Application stylesheet
     │   └── js/app.js            # Sanitized client-side application logic
-    ├── api/                     # 21 PHP/PDO JSON endpoints
-    │   ├── login.php / logout.php / register.php
+    ├── api/                     # 22 PHP/PDO JSON endpoints
+    │   ├── request_otp.php / login.php / logout.php / register.php
     │   ├── discover.php / swipe.php / likes.php / matches.php
     │   ├── chat_list.php / messages.php / send_message.php / send_chat_image.php / mark_read.php
     │   ├── profile.php / update_profile.php / update_discovery.php / update_location.php
     │   ├── stats.php / notifications.php / action_user.php / blocked_users.php / upgrade_premium.php
     └── uploads/chat/
         ├── .gitkeep
-        └── .htaccess            # Disables PHP execution inside uploads
+        └── .htaccess            # Disables PHP execution inside uploads (Apache)
 ```
 
 ---
@@ -159,8 +166,12 @@ php -S localhost:8000 -t public
 ```
 
 ### Demo Accounts (from `sql/seed_demo.sql`)
-- **Web App:** Open `http://localhost:8000` → click **Log In** → enter `0800000001` (Alex, Free) or `0800000002` (Maya, Premium) → enter any 6-digit demo OTP (e.g. `123456`).
+- **Web App:** Open `http://localhost:8000` → click **Log In** → enter `0800000001` (Alex, Free) or `0800000002` (Maya, Premium) → click **Send Code** and enter the 6-digit server-issued local demo code shown in the blue banner (`APP_ENV=local`).
 - **Trust & Safety Admin Dashboard:** Open `http://localhost:8000/admin.php` and sign in using `ADMIN_USERNAME` and `ADMIN_DEMO_PASSWORD` (or `ADMIN_PASSWORD_HASH`) from your `.env`. A sample pending report against `FakePromo99` is pre-seeded for testing Ban/Unban workflows.
+
+> **Local Runtime Notes:**
+> - When registering with multiple base64 profile photos, ensure `post_max_size >= 16M` in `php.ini`.
+> - PHP's built-in server (`php -S`) ignores `.htaccess` rules; Apache/XAMPP enforces `public/uploads/chat/.htaccess` automatically, while `api/send_chat_image.php` enforces MIME/magic-byte validation in all environments.
 
 ---
 

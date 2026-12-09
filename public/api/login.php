@@ -1,8 +1,8 @@
 <?php
 /**
  * POST /api/login.php
- * Authenticates a user by registered phone number in Demo OTP mode.
- * Production deployments should verify a server-issued, TTL-bound OTP before establishing a session.
+ * Authenticates a user via phone number + server-issued 6-digit OTP challenge.
+ * Demo OTP authentication is restricted to APP_ENV=local (fails closed in production).
  */
 
 declare(strict_types=1);
@@ -10,14 +10,29 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/config/db.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
-auri_start_session();
+auri_start_session(AURI_USER_SESSION_NAME);
 auri_require_method('POST');
+auri_require_csrf();
+
+$appEnv = strtolower((string) auri_env('APP_ENV', 'local'));
+if ($appEnv !== 'local') {
+    auri_json_response([
+        'status'  => 'error',
+        'message' => 'Demo OTP login is disabled outside local mode. Configure an SMS OTP provider for production.',
+    ], 503);
+}
 
 $data = auri_get_json_body();
 $phone = trim((string) ($data['phone'] ?? ''));
+$otp = trim((string) ($data['otp'] ?? ''));
 
 if ($phone === '' || preg_match('/^[0-9+\-\s]{9,20}$/', $phone) !== 1) {
     auri_json_response(['status' => 'error', 'message' => 'Valid phone number required'], 400);
+}
+
+$otpError = auri_verify_session_otp($phone, $otp, 'login');
+if ($otpError !== null) {
+    auri_json_response(['status' => 'error', 'message' => $otpError], 401);
 }
 
 try {
@@ -31,7 +46,7 @@ try {
     $user = $stmt->fetch();
 
     if (!$user) {
-        auri_json_response(['status' => 'error', 'message' => 'Phone number not found'], 404);
+        auri_json_response(['status' => 'error', 'message' => 'Invalid phone number or verification code.'], 401);
     }
 
     if ((int) $user['is_banned'] === 1) {

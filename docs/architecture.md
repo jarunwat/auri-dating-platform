@@ -73,28 +73,29 @@ flowchart TD
 
 ## 4. API Endpoint Reference (`public/api/`)
 
-All endpoints except `login.php`, `logout.php`, and `register.php` require an active, non-banned user session (`auri_require_auth`).
+All endpoints except `request_otp.php`, `login.php`, `logout.php`, and `register.php` require an active, non-banned user session (`auri_require_auth`). All `POST` endpoints enforce `X-CSRF-Token` validation (`auri_require_csrf`) using the isolated user session (`AURI_USER_SESSION`).
 
 | Endpoint | Method | Purpose | Security Controls |
 | :--- | :---: | :--- | :--- |
-| `api/register.php` | `POST` | Create account, interests & photos in a transaction | Input bounds, photo URI validation, `session_regenerate_id` |
-| `api/login.php` | `POST` | Demo OTP login by phone | Rejects `is_banned = 1`, `session_regenerate_id` |
-| `api/logout.php` | `POST` | Clear user session | Session cleanup + ID regeneration |
+| `api/request_otp.php` | `POST` | Issue 6-digit local Demo OTP challenge | `APP_ENV=local` guard (503 in prod), CSRF, 5-min TTL, hashed storage, rate limit (10/15m) |
+| `api/register.php` | `POST` | Create account, interests & photos in a transaction | `APP_ENV=local` guard, CSRF, server OTP verify, input bounds, photo URI check, `session_regenerate_id` |
+| `api/login.php` | `POST` | Demo OTP login by phone + 6-digit code | `APP_ENV=local` guard, CSRF, server OTP verify (max 5 attempts), rejects `is_banned = 1`, `session_regenerate_id` |
+| `api/logout.php` | `POST` | Clear isolated user session | CSRF, clears user session keys only (leaves admin session isolated) |
 | `api/discover.php` | `GET` | Ranked discovery candidates (Haversine + score) | Parameterized PDO, batch-loaded photos/interests (no N+1) |
-| `api/swipe.php` | `POST` | Record `like`/`nope` & create mutual match | Strict enum validation, prevents self-swipe, atomic transaction |
-| `api/likes.php` | `GET` | Fetch incoming likes with distance & score | Filters blocked/banned/already-swiped users |
+| `api/swipe.php` | `POST` | Record `like`/`nope` & create mutual match | CSRF, strict enum validation, prevents self-swipe, atomic transaction |
+| `api/likes.php` | `GET` | Fetch incoming likes with distance & score | Server-side Premium gating (redacted teasers for free users); filters blocked/banned/swiped |
 | `api/matches.php` | `GET` | List mutual matches | Excludes suspended accounts |
 | `api/chat_list.php` | `GET` | Split *New Matches* vs *Active Chats* | Prepared statements, latest message preview |
 | `api/messages.php` | `GET` | Load conversation history & block status | Match-room participant authorization (anti-IDOR) |
-| `api/send_message.php` | `POST` | Send text message | Match participant check + block enforcement + length cap |
-| `api/send_chat_image.php` | `POST` | Upload chat image (`multipart/form-data`) | Match participant check, block check, 5 MB cap, `finfo` + `getimagesize`, MIME allowlist, random filename |
-| `api/mark_read.php` | `POST` | Mark incoming messages as read | Match participant check (anti-IDOR) |
-| `api/profile.php` | `GET` | Load own profile or `?user_id=` partner profile | Authenticated only; hides private discovery prefs on partner lookup |
-| `api/update_profile.php` | `POST` | Update bio, gender, show-me, looking-for, interests & photos | Authenticated session only, transaction + photo URI check |
-| `api/update_discovery.php` | `POST` | Update max age & distance sliders | Numeric range clamping (`18–120`, `1–500 km`) |
-| `api/update_location.php` | `POST` | Persist GPS latitude/longitude | Lat/Lng bounds validation (`[-90, 90]`, `[-180, 180]`) |
+| `api/send_message.php` | `POST` | Send text message | CSRF, match participant check + block enforcement + length cap |
+| `api/send_chat_image.php` | `POST` | Upload chat image (`multipart/form-data`) | CSRF, match participant check, block check, 5 MB cap, `finfo` + `getimagesize`, MIME allowlist, random filename |
+| `api/mark_read.php` | `POST` | Mark incoming messages as read | CSRF, match participant check (anti-IDOR) |
+| `api/profile.php` | `GET` | Load own profile or `?user_id=` partner profile | Authenticated only; blocks check + hides raw `dob` and private prefs on partner lookup |
+| `api/update_profile.php` | `POST` | Update bio, gender, show-me, looking-for, interests & photos | CSRF, authenticated session only, transaction + photo URI check |
+| `api/update_discovery.php` | `POST` | Update max age & distance sliders | CSRF, numeric range clamping (`18–120`, `1–500 km`) |
+| `api/update_location.php` | `POST` | Persist GPS latitude/longitude | CSRF, Lat/Lng bounds validation (`[-90, 90]`, `[-180, 180]`) |
 | `api/stats.php` | `GET` | Profile Likes / Matches / Chats counters | Authenticated user scope |
-| `api/notifications.php` | `GET` | Nav red-dot polling counts | Filters blocked/banned users |
-| `api/action_user.php` | `POST` | `report`, `block`, or `unblock` another user | Strict action enum, prevents self-targeting |
+| `api/notifications.php` | `GET` | Nav red-dot polling counts | Filters blocked & banned users for both `total_likes` and `total_chats` |
+| `api/action_user.php` | `POST` | `report`, `block`, or `unblock` another user | CSRF, strict action enum, prevents self-targeting |
 | `api/blocked_users.php` | `GET` | List blocked accounts | Authenticated user scope |
-| `api/upgrade_premium.php` | `POST` | Simulated Premium tier upgrade | Authenticated user scope (`POST` only) |
+| `api/upgrade_premium.php` | `POST` | Simulated Premium tier upgrade | CSRF, authenticated user scope (`POST` only) |

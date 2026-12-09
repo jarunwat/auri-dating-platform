@@ -1,8 +1,9 @@
 <?php
 /**
  * GET /api/likes.php
- * Returns incoming likes from unswiped, non-blocked, non-banned users along with
- * calculated distance and compatibility match score.
+ * Returns incoming likes from unswiped, non-blocked, non-banned users.
+ * Enforces server-side Premium gating: free users (`is_premium = 0`) receive
+ * redacted teaser cards only (no admirer IDs, names, bios, or unblurred photo URLs).
  */
 
 declare(strict_types=1);
@@ -14,13 +15,49 @@ auri_require_method('GET');
 $myId = auri_require_auth($conn);
 
 try {
-    $stmtMe = $conn->prepare('SELECT latitude, longitude, looking_for FROM users WHERE id = ? LIMIT 1');
+    $stmtMe = $conn->prepare('SELECT latitude, longitude, looking_for, is_premium FROM users WHERE id = ? LIMIT 1');
     $stmtMe->execute([$myId]);
     $me = $stmtMe->fetch();
 
     $myLat        = $me['latitude'] ?? null;
     $myLng        = $me['longitude'] ?? null;
     $myLookingFor = (string) ($me['looking_for'] ?? '');
+    $isPremium    = (int) ($me['is_premium'] ?? 0) === 1;
+
+    // For free users, return redacted teaser placeholders without leaking admirer PII
+    if (!$isPremium) {
+        $stmtCount = $conn->prepare("
+            SELECT ul.created_at AS liked_at
+            FROM user_likes ul
+            JOIN users u ON ul.user_id = u.id
+            WHERE ul.target_user_id = ? AND ul.action = 'like'
+              AND u.is_banned = 0
+              AND u.id NOT IN (SELECT blocked_user_id FROM user_blocks WHERE user_id = ?)
+              AND u.id NOT IN (SELECT user_id FROM user_blocks WHERE blocked_user_id = ?)
+              AND u.id NOT IN (SELECT target_user_id FROM user_likes WHERE user_id = ?)
+            ORDER BY ul.created_at DESC
+        ");
+        $stmtCount->execute([$myId, $myId, $myId, $myId]);
+        $rows = $stmtCount->fetchAll();
+
+        $teasers = [];
+        foreach ($rows as $row) {
+            $teasers[] = [
+                'id'       => null,
+                'locked'   => true,
+                'name'     => 'Premium Member View',
+                'img'      => AURI_DEFAULT_AVATAR,
+                'liked_at' => $row['liked_at'],
+            ];
+        }
+
+        auri_json_response([
+            'status'     => 'success',
+            'is_premium' => false,
+            'count'      => count($teasers),
+            'data'       => $teasers,
+        ]);
+    }
 
     $stmtMyInt = $conn->prepare('SELECT interest_name FROM user_interests WHERE user_id = ?');
     $stmtMyInt->execute([$myId]);
@@ -84,6 +121,7 @@ try {
 
         $likesData[] = [
             'id'          => $uid,
+            'locked'      => false,
             'name'        => $dispName . ', ' . $age,
             'dist'        => $distance < 1 ? '< 1 km away' : $distance . ' km away',
             'img'         => !empty($photosArr) ? $photosArr[0] : AURI_DEFAULT_AVATAR,
@@ -99,7 +137,12 @@ try {
         ];
     }
 
-    auri_json_response(['status' => 'success', 'data' => $likesData]);
+    auri_json_response([
+        'status'     => 'success',
+        'is_premium' => true,
+        'count'      => count($likesData),
+        'data'       => $likesData,
+    ]);
 } catch (Exception $e) {
     error_log('[AURI Likes Error] ' . $e->getMessage());
     auri_json_response(['status' => 'error', 'message' => 'Unable to load likes.'], 500);

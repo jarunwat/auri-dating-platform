@@ -6,11 +6,14 @@
 declare(strict_types=1);
 
 const AURI_DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=500&q=80';
+const AURI_USER_SESSION_NAME = 'AURI_USER_SESSION';
+const AURI_ADMIN_SESSION_NAME = 'AURI_ADMIN_SESSION';
 
-function auri_start_session(): void
+function auri_start_session(string $sessionName = AURI_USER_SESSION_NAME): void
 {
     if (session_status() === PHP_SESSION_NONE) {
         $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+        session_name($sessionName);
         session_set_cookie_params([
             'lifetime' => 0,
             'path'     => '/',
@@ -19,6 +22,15 @@ function auri_start_session(): void
             'samesite' => 'Lax',
         ]);
         session_start();
+    }
+}
+
+function auri_send_security_headers(): void
+{
+    if (!headers_sent()) {
+        header('X-Frame-Options: DENY');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: strict-origin-when-cross-origin');
     }
 }
 
@@ -50,12 +62,46 @@ function auri_get_json_body(): array
     return is_array($decoded) ? $decoded : [];
 }
 
+function auri_csrf_token(string $sessionName = AURI_USER_SESSION_NAME): string
+{
+    auri_start_session($sessionName);
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return (string) $_SESSION['csrf_token'];
+}
+
+function auri_verify_csrf_token(?string $token, string $sessionName = AURI_USER_SESSION_NAME): bool
+{
+    auri_start_session($sessionName);
+    if (empty($_SESSION['csrf_token']) || !is_string($token) || $token === '') {
+        return false;
+    }
+    return hash_equals((string) $_SESSION['csrf_token'], $token);
+}
+
+/**
+ * Enforces CSRF token validation via X-CSRF-Token header (or POST csrf_token field)
+ * for state-changing user API endpoints.
+ */
+function auri_require_csrf(): void
+{
+    auri_start_session(AURI_USER_SESSION_NAME);
+    $headerToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null;
+    $postToken = isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : null;
+    $token = is_string($headerToken) && $headerToken !== '' ? $headerToken : $postToken;
+
+    if (!auri_verify_csrf_token($token, AURI_USER_SESSION_NAME)) {
+        auri_json_response(['status' => 'error', 'message' => 'Invalid or missing CSRF token'], 403);
+    }
+}
+
 /**
  * Ensures an authenticated, non-banned user session and returns user ID.
  */
 function auri_require_auth(PDO $conn): int
 {
-    auri_start_session();
+    auri_start_session(AURI_USER_SESSION_NAME);
     if (empty($_SESSION['user_id'])) {
         auri_json_response(['status' => 'error', 'message' => 'Unauthorized'], 401);
     }
@@ -167,7 +213,6 @@ function auri_is_valid_photo_source(string $src): bool
     }
 
     if (preg_match('#^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$#i', $src) === 1) {
-        // Guard against excessively large base64 payloads (~6 MB encoded)
         return strlen($src) <= 8 * 1024 * 1024;
     }
 
@@ -246,22 +291,42 @@ function auri_fetch_user_media_and_interests(PDO $conn, array $userIds): array
     return ['interests' => $interestsByUser, 'photos' => $photosByUser];
 }
 
-function auri_csrf_token(): string
+/**
+ * Verifies a server-issued 6-digit OTP challenge stored in the active user session.
+ * Returns null on success, or an error string on failure.
+ */
+function auri_verify_session_otp(string $phone, string $otp, string $purpose): ?string
 {
-    auri_start_session();
-    if (empty($_SESSION['csrf_token'])) {
-        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-    }
-    return (string) $_SESSION['csrf_token'];
-}
+    auri_start_session(AURI_USER_SESSION_NAME);
 
-function auri_verify_csrf_token(?string $token): bool
-{
-    auri_start_session();
-    if (empty($_SESSION['csrf_token']) || !is_string($token) || $token === '') {
-        return false;
+    $challenge = $_SESSION['otp_challenge'] ?? null;
+    if (!is_array($challenge)) {
+        return 'Verification code expired or not requested. Please request a new code.';
     }
-    return hash_equals((string) $_SESSION['csrf_token'], $token);
+
+    if ((string) ($challenge['purpose'] ?? '') !== $purpose || (string) ($challenge['phone'] ?? '') !== $phone) {
+        return 'Verification code does not match this phone number.';
+    }
+
+    if (time() > (int) ($challenge['expires_at'] ?? 0)) {
+        unset($_SESSION['otp_challenge']);
+        return 'Verification code has expired. Please request a new code.';
+    }
+
+    $attempts = (int) ($challenge['attempts'] ?? 0);
+    if ($attempts >= 5) {
+        unset($_SESSION['otp_challenge']);
+        return 'Too many incorrect verification attempts. Please request a new code.';
+    }
+
+    $_SESSION['otp_challenge']['attempts'] = $attempts + 1;
+
+    if (!preg_match('/^\d{6}$/', $otp) || !password_verify($otp, (string) ($challenge['code_hash'] ?? ''))) {
+        return 'Invalid verification code.';
+    }
+
+    unset($_SESSION['otp_challenge']);
+    return null;
 }
 
 function auri_escape_html(?string $value): string

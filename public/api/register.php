@@ -1,7 +1,8 @@
 <?php
 /**
  * POST /api/register.php
- * Creates a new user account, interests, and profile photos inside a transaction.
+ * Creates a new user account, interests, and profile photos inside a transaction
+ * after verifying the server-issued signup OTP challenge.
  */
 
 declare(strict_types=1);
@@ -9,8 +10,17 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/config/db.php';
 require_once dirname(__DIR__, 2) . '/config/helpers.php';
 
-auri_start_session();
+auri_start_session(AURI_USER_SESSION_NAME);
 auri_require_method('POST');
+auri_require_csrf();
+
+$appEnv = strtolower((string) auri_env('APP_ENV', 'local'));
+if ($appEnv !== 'local') {
+    auri_json_response([
+        'status'  => 'error',
+        'message' => 'Demo OTP signup is disabled outside local mode. Configure an SMS OTP provider for production.',
+    ], 503);
+}
 
 $data = auri_get_json_body();
 if (empty($data)) {
@@ -21,6 +31,7 @@ if (empty($data)) {
 }
 
 $phone       = trim((string) ($data['phone'] ?? ''));
+$otp         = trim((string) ($data['otp'] ?? ''));
 $firstName   = trim((string) ($data['first_name'] ?? ''));
 $lastName    = trim((string) ($data['last_name'] ?? ''));
 $displayName = trim((string) ($data['display_name'] ?? ''));
@@ -37,6 +48,12 @@ $lookingFor  = trim((string) ($data['looking_for'] ?? ''));
 if ($phone === '' || preg_match('/^[0-9+\-\s]{9,20}$/', $phone) !== 1) {
     auri_json_response(['status' => 'error', 'message' => 'Please enter a valid phone number.'], 400);
 }
+
+$otpError = auri_verify_session_otp($phone, $otp, 'signup');
+if ($otpError !== null) {
+    auri_json_response(['status' => 'error', 'message' => $otpError], 401);
+}
+
 if ($firstName === '' || $lastName === '' || $displayName === '') {
     auri_json_response(['status' => 'error', 'message' => 'First name, last name, and display name are required.'], 400);
 }

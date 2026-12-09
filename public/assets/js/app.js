@@ -38,6 +38,14 @@ function safeImageUrl(url) {
 // Application State
 // ============================================================================
 
+function getCsrfHeaders(extraHeaders = {}) {
+    return Object.assign(
+        { 'X-CSRF-Token': window.AURI_CSRF_TOKEN || '' },
+        extraHeaders
+    );
+}
+
+let pendingSignupOtp = '';
 let currentLiveLikes = 0;
 let currentLiveChats = 0;
 let notificationPollInterval = null;
@@ -257,13 +265,49 @@ function clearBadge(type) {
 // Auth, Onboarding & Registration
 // ============================================================================
 
-function nextStep(step) {
+async function requestDemoOtp(phone, purpose) {
+    const alertId = purpose === 'login' ? 'login-demo-otp-alert' : 'signup-demo-otp-alert';
+    const alertEl = document.getElementById(alertId);
+    const boxSelector = purpose === 'login' ? '#step-login-otp .otp-box' : '#step-1-5 .otp-box';
+    document.querySelectorAll(boxSelector).forEach((box) => {
+        box.value = '';
+    });
+
+    if (alertEl) {
+        alertEl.innerHTML = '<strong>Demo mode:</strong> Requesting verification code...';
+    }
+
+    try {
+        const res = await fetch('api/request_otp.php', {
+            method: 'POST',
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ phone, purpose }),
+        });
+        const result = await res.json();
+        if (result.status === 'success' && result.demo_otp) {
+            if (alertEl) {
+                alertEl.innerHTML = `<strong>Demo mode (local):</strong> Enter server-issued code <code>${escapeHtml(result.demo_otp)}</code>`;
+            }
+            return true;
+        }
+        alert('❌ ' + (result.message || 'Unable to request verification code.'));
+        return false;
+    } catch (e) {
+        console.error('OTP request error:', e);
+        alert('❌ Connection error while requesting verification code.');
+        return false;
+    }
+}
+
+async function nextStep(step) {
     if (step === 'login-otp') {
         const phone = document.getElementById('login-phone').value.trim();
         if (phone.length < 9) {
             document.getElementById('login-phone-error').style.display = 'block';
             return;
         }
+        const ok = await requestDemoOtp(phone, 'login');
+        if (!ok) return;
     }
 
     if (step === 1.5) {
@@ -272,6 +316,8 @@ function nextStep(step) {
             document.getElementById('signup-phone-error').style.display = 'block';
             return;
         }
+        const ok = await requestDemoOtp(phone, 'signup');
+        if (!ok) return;
     }
 
     if (step === 3) {
@@ -372,18 +418,20 @@ function checkOTP(type) {
         : document.querySelectorAll('#step-1-5 .otp-box');
 
     let filled = true;
+    let otpCode = '';
     inputs.forEach((input) => {
         if (!input.value) filled = false;
+        otpCode += input.value.trim();
     });
 
-    if (!filled) return;
+    if (!filled || otpCode.length !== 6) return;
 
     if (type === 'login') {
         const phoneVal = document.getElementById('login-phone').value.trim();
         fetch('api/login.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone: phoneVal }),
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ phone: phoneVal, otp: otpCode }),
         })
             .then((res) => res.json())
             .then((result) => {
@@ -408,6 +456,7 @@ function checkOTP(type) {
             })
             .catch(() => alert('❌ Connection error'));
     } else {
+        pendingSignupOtp = otpCode;
         nextStep(1.7);
     }
 }
@@ -443,6 +492,7 @@ async function completeSignup() {
 
     const registerData = {
         phone: document.getElementById('signup-phone').value.trim(),
+        otp: pendingSignupOtp,
         first_name: fName,
         last_name: lName,
         display_name: dName,
@@ -462,7 +512,7 @@ async function completeSignup() {
     try {
         const response = await fetch('api/register.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(registerData),
         });
         const result = await response.json();
@@ -494,7 +544,10 @@ async function logout() {
     if (!confirm('Are you sure you want to log out?')) return;
 
     try {
-        await fetch('api/logout.php', { method: 'POST' });
+        await fetch('api/logout.php', {
+            method: 'POST',
+            headers: getCsrfHeaders(),
+        });
     } catch (e) {
         console.error('Logout error:', e);
     }
@@ -684,12 +737,8 @@ function switchTab(tabName) {
 
     if (tabName === 'likes') {
         clearBadge('likes');
-        if (isPremium) {
-            nextScreen('app-likes');
-            fetchLikesFromDB().then(() => checkLikesViewState());
-        } else {
-            document.getElementById('upsell-modal').classList.add('active');
-        }
+        nextScreen('app-likes');
+        fetchLikesFromDB().then(() => checkLikesViewState());
     } else {
         nextScreen('app-' + tabName);
         if (tabName === 'messages') {
@@ -937,7 +986,7 @@ function executeSwipeOut(mode, isLike) {
     if (swipedProfile) {
         fetch('api/swipe.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 target_user_id: swipedProfile.id,
                 action: isLike ? 'like' : 'nope',
@@ -1011,7 +1060,7 @@ function executeSwipeOut(mode, isLike) {
 }
 
 function handleUndo(mode) {
-    if (!isPremium && mode === 'discover') {
+    if (!isPremium) {
         document.getElementById('upsell-modal').classList.add('active');
         return;
     }
@@ -1237,7 +1286,10 @@ function activateBoost() {
 
 async function upgradePremium() {
     try {
-        const res = await fetch('api/upgrade_premium.php', { method: 'POST' });
+        const res = await fetch('api/upgrade_premium.php', {
+            method: 'POST',
+            headers: getCsrfHeaders(),
+        });
         const result = await res.json();
 
         if (result.status === 'success') {
@@ -1322,7 +1374,7 @@ async function quickMatchById(targetId) {
     try {
         const res = await fetch('api/swipe.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ target_user_id: target.id, action: 'like' }),
         });
         const result = await res.json();
@@ -1500,7 +1552,7 @@ async function markMessagesAsRead(matchId) {
     try {
         await fetch('api/mark_read.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ match_id: matchId }),
         });
     } catch (e) {
@@ -1608,7 +1660,7 @@ async function sendMessage() {
     try {
         const res = await fetch('api/send_message.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ match_id: currentMatchId, message: text }),
         });
         const result = await res.json();
@@ -1641,6 +1693,7 @@ async function sendChatImage(input) {
     try {
         const res = await fetch('api/send_chat_image.php', {
             method: 'POST',
+            headers: getCsrfHeaders(),
             body: formData,
         });
         const result = await res.json();
@@ -1822,7 +1875,7 @@ async function submitReport() {
     try {
         const res = await fetch('api/action_user.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 action: 'report',
                 target_user_id: currentReportTargetId,
@@ -1867,7 +1920,7 @@ async function submitBlock() {
     try {
         const res = await fetch('api/action_user.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 action: 'block',
                 target_user_id: currentBlockTargetId,
@@ -1905,7 +1958,7 @@ async function submitUnblock() {
     try {
         const res = await fetch('api/action_user.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ action: 'unblock', target_user_id: currentPartnerId }),
         });
         const result = await res.json();
@@ -1971,7 +2024,7 @@ async function unblockFromList(targetId) {
     try {
         const res = await fetch('api/action_user.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ action: 'unblock', target_user_id: Number(targetId) }),
         });
         const result = await res.json();
@@ -2185,7 +2238,7 @@ async function saveProfile() {
     try {
         const res = await fetch('api/update_profile.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(profileData),
         });
         const result = await res.json();
@@ -2218,7 +2271,7 @@ async function saveDiscoverySettings() {
     try {
         const res = await fetch('api/update_discovery.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 pref_age_max: Number(ageMax),
                 pref_distance: Number(distance),
@@ -2291,7 +2344,7 @@ async function sendLocationToDB(lat, lng) {
     try {
         await fetch('api/update_location.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getCsrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ lat, lng }),
         });
     } catch (e) {
