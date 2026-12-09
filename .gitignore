@@ -1,0 +1,23 @@
+# Environment variables & local secrets
+.env
+.env.*
+!.env.example
+
+# User-uploaded media (keep directory structure tracked via .gitkeep)
+public/uploads/chat/*
+!public/uploads/chat/.gitkeep
+!public/uploads/chat/.htaccess
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# PHP / Composer / Logs
+vendor/
+*.log
+error_log
