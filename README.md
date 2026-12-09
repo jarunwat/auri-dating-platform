@@ -8,6 +8,38 @@ Built for **2104209 Computer and Information Technology in Industrial Engineerin
 
 ---
 
+## UI & Systems Design Showcase
+
+*Screenshots below are captured from the course prototype and UX/Systems design deliverables (with synthetic demo accounts).*
+
+<p align="center">
+  <img src="docs/images/ui_landing_pdf.png" width="23%" alt="AURI Landing Screen" />
+  <img src="docs/images/ui_discover_pdf.png" width="23%" alt="Discover Swipe Feed with Match Score" />
+  <img src="docs/images/ui_likes_upsell.png" width="23%" alt="Who Liked You Premium Upsell" />
+  <img src="docs/images/ui_match_countdown.png" width="23%" alt="Mutual Match 24-Hour Countdown Modal" />
+</p>
+
+<p align="center">
+  <em>Left to right: Mobile Landing Page · Discover Feed (Haversine distance &amp; weighted match score badge) · Premium Upsell · 24-Hour Match Countdown</em>
+</p>
+
+### Trust & Safety Moderation Dashboard (`public/admin.php`)
+<p align="center">
+  <img src="docs/images/admin_dashboard_pdf.png" width="88%" alt="AURI Admin Trust and Safety Dashboard" />
+</p>
+
+*(Note: The initial prototype UI shown above was hardened in [public/admin.php](public/admin.php) with `.env`-backed admin authentication, login rate limiting, CSRF tokens, and full report reason/detail columns.)*
+
+### Customer Journey Map & Service Blueprint (`2104209` Systems Analysis)
+<p align="center">
+  <img src="docs/images/customer_journey_map.png" width="88%" alt="AURI 5-Stage Customer Journey Map" />
+</p>
+<p align="center">
+  <img src="docs/images/service_blueprint.png" width="88%" alt="AURI Service Blueprint" />
+</p>
+
+---
+
 ## Project Scope & Individual Ownership
 
 To keep attribution transparent for engineering and product reviews:
@@ -125,7 +157,8 @@ auri-dating-platform/
 │   ├── schema.sql               # 8-table MySQL DDL (FKs, unique keys & indexes)
 │   └── seed_demo.sql            # Synthetic demo accounts (no PII)
 ├── docs/
-│   └── architecture.md          # DFD Level 0, Service Blueprint, ERD & API reference
+│   ├── architecture.md          # DFD Level 0, Service Blueprint, ERD & API reference
+│   └── images/                  # UI, Admin Dashboard, CJM & Service Blueprint visuals
 └── public/                      # Web root
     ├── index.php                # Mobile-responsive web application shell
     ├── admin.php                # Trust & Safety Admin Control Center
